@@ -49,7 +49,8 @@ fun EyeCareNavHost(viewModel: EyeCareViewModel) {
     val logs by viewModel.logs.collectAsState()
     val timerSecondsLeft by viewModel.timerSecondsLeft.collectAsState()
     val timerRunning by viewModel.timerRunning.collectAsState()
-    val syncMessage by viewModel.syncMessage.collectAsState()
+    val restCountdownSeconds by viewModel.restCountdownSeconds.collectAsState()
+    val cloudState by viewModel.cloudState.collectAsState()
 
     val routes = listOf(
         ScreenRoute.Shield,
@@ -94,7 +95,8 @@ fun EyeCareNavHost(viewModel: EyeCareViewModel) {
                     settings = settings,
                     timerSecondsLeft = timerSecondsLeft,
                     timerRunning = timerRunning,
-                    syncMessage = syncMessage,
+                    restCountdownSeconds = restCountdownSeconds,
+                    syncMessage = cloudState.statusMessage,
                     onToggleFilter = { enabled ->
                         viewModel.updateSettings { it.copy(filterEnabled = enabled) }
                     },
@@ -109,16 +111,17 @@ fun EyeCareNavHost(viewModel: EyeCareViewModel) {
                             it.copy(dimnessPercent = dim, preset = "custom", filterEnabled = true)
                         }
                     },
+                    onChangeBreakInterval = { mins ->
+                        viewModel.updateSettings { it.copy(breakIntervalMinutes = mins) }
+                    },
+                    onChangeBreakDuration = { secs ->
+                        viewModel.updateSettings { it.copy(breakDurationSeconds = secs) }
+                    },
                     onToggleTimer = viewModel::toggleTimer,
                     onResetTimer = viewModel::resetTimer,
-                    onLogBreakNow = {
-                        viewModel.logActivity(
-                            type = "break_completed",
-                            title = "20-20-20 Distance Rest",
-                            durationSeconds = settings.breakDurationSeconds,
-                            notes = "Manual 20-20-20 rest completed."
-                        )
-                    }
+                    onStartRestModal = viewModel::startRestModal,
+                    onCompleteRestModal = viewModel::completeRestModal,
+                    onSkipRestModal = viewModel::skipRestModal
                 )
             }
             composable(ScreenRoute.Schedule.route) {
@@ -142,6 +145,11 @@ fun EyeCareNavHost(viewModel: EyeCareViewModel) {
             composable(ScreenRoute.Insights.route) {
                 InsightsScreen(
                     logs = logs,
+                    cloudState = cloudState,
+                    onGoogleIdToken = viewModel::signInWithGoogleToken,
+                    onSignInError = viewModel::reportSignInError,
+                    onSyncNow = viewModel::syncNow,
+                    onSignOut = viewModel::signOut,
                     onAddCheckin = { title, notes ->
                         viewModel.logActivity(
                             type = "manual_checkin",

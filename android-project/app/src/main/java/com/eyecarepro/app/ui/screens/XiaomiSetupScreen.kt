@@ -29,6 +29,8 @@ fun XiaomiSetupScreen(
     onToggleChecklist: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val overlayGranted = XiaomiPermissionHelper.hasOverlayPermission(context)
+    val isXiaomi = XiaomiPermissionHelper.isXiaomiDevice()
 
     Column(
         modifier = Modifier
@@ -42,6 +44,20 @@ fun XiaomiSetupScreen(
             "Complete these steps on MIUI or HyperOS so the comfort shield and break reminders stay active reliably.",
             style = MaterialTheme.typography.bodySmall
         )
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    if (isXiaomi) "Xiaomi / Redmi / POCO Device Detected" else "Standard Android Device",
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "Overlay Permission: ${if (overlayGranted) "Granted" else "Needs Permission"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (overlayGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                )
+            }
+        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { XiaomiPermissionHelper.openOverlayPermissionSettings(context) }) {

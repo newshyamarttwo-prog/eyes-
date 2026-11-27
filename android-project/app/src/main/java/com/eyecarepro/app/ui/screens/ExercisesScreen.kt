@@ -1,5 +1,6 @@
 package com.eyecarepro.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -84,10 +86,17 @@ fun ExercisesScreen(onCompleteExercise: (EyeExerciseItem) -> Unit) {
         }
 
         EyeExerciseCatalog.items.forEach { item ->
+            val isSelected = item.id == selected.id
             Card(
                 onClick = {
                     running = false
                     selected = item
+                },
+                border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                colors = if (isSelected) {
+                    CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f))
+                } else {
+                    CardDefaults.cardColors()
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {

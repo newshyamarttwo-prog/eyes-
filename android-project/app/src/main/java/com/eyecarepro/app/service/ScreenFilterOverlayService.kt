@@ -145,7 +145,7 @@ class ScreenFilterOverlayService : Service() {
                 val stopIntent = Intent(context, ScreenFilterOverlayService::class.java).apply {
                     action = ACTION_STOP
                 }
-                context.startService(stopIntent)
+                runCatching { context.startService(stopIntent) }
                 return
             }
             if (!Settings.canDrawOverlays(context)) return
@@ -155,9 +155,9 @@ class ScreenFilterOverlayService : Service() {
                 putExtra(EXTRA_DIMNESS, dimness)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
+                runCatching { context.startForegroundService(intent) }
             } else {
-                context.startService(intent)
+                runCatching { context.startService(intent) }
             }
         }
     }

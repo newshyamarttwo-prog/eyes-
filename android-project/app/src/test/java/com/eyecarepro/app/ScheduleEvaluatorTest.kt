@@ -64,4 +64,14 @@ class ScheduleEvaluatorTest {
             )
         )
     }
+
+    @Test
+    fun overlayArgbProducesTransparentWhenDisabledAndWarmAlphaWhenEnabled() {
+        assertEquals(0, ScheduleEvaluator.kelvinToOverlayArgb(2700, 35, enabled = false))
+        val warmArgb = ScheduleEvaluator.kelvinToOverlayArgb(2700, 35, enabled = true)
+        val alpha = (warmArgb ushr 24) and 0xFF
+        val red = (warmArgb ushr 16) and 0xFF
+        assertTrue(alpha in 100..225)
+        assertEquals(255, red)
+    }
 }
