@@ -1,0 +1,6 @@
+{
+  "name": "EyeCare Pro",
+  "description": "Offline-first screen comfort overlay, 20-20-20 break timer, night schedule, eye relaxation exercises, and privacy-friendly usage insights for Android and Xiaomi/Redmi devices.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

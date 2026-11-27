@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">EyeCare Pro</string>
+    <string name="overlay_channel_name">Screen Comfort Filter</string>
+    <string name="break_channel_name">20-20-20 Break Reminders</string>
+</resources>

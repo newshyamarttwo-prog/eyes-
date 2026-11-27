@@ -1,0 +1,152 @@
+{
+  "entities": {
+    "UserEyeCareProfile": {
+      "title": "UserEyeCareProfile",
+      "description": "Stores a user's EyeCare Pro screen comfort filter settings, 20-20-20 timer configuration, night schedule, and Xiaomi/Redmi device readiness checklist.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "filterEnabled": {
+          "type": "boolean"
+        },
+        "colorTempKelvin": {
+          "type": "number"
+        },
+        "dimnessPercent": {
+          "type": "number"
+        },
+        "preset": {
+          "type": "string",
+          "maxLength": 20,
+          "enum": ["daylight", "reading", "night", "sleep", "custom"]
+        },
+        "breakIntervalMinutes": {
+          "type": "number"
+        },
+        "breakDurationSeconds": {
+          "type": "number"
+        },
+        "nightScheduleEnabled": {
+          "type": "boolean"
+        },
+        "nightStartTime": {
+          "type": "string",
+          "maxLength": 5,
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+        },
+        "nightEndTime": {
+          "type": "string",
+          "maxLength": 5,
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+        },
+        "fadeMinutes": {
+          "type": "number"
+        },
+        "activeDays": {
+          "type": "array"
+        },
+        "xiaomiChecklist": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "filterEnabled",
+        "colorTempKelvin",
+        "dimnessPercent",
+        "preset",
+        "breakIntervalMinutes",
+        "breakDurationSeconds",
+        "nightScheduleEnabled",
+        "nightStartTime",
+        "nightEndTime",
+        "fadeMinutes",
+        "activeDays",
+        "xiaomiChecklist",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EyeCareActivityLog": {
+      "title": "EyeCareActivityLog",
+      "description": "Privacy-friendly log of completed 20-20-20 breaks, skipped breaks, guided eye exercises, and user comfort check-ins.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "maxLength": 32,
+          "enum": ["break_completed", "break_skipped", "exercise_completed", "manual_checkin"]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "kelvinAtTime": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 280
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "type",
+        "title",
+        "durationSeconds",
+        "kelvinAtTime",
+        "notes",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserEyeCareProfile"
+      },
+      "description": "Private user storage document for EyeCare Pro preferences, schedules, and Xiaomi/Redmi permission readiness."
+    },
+    "/users/{userId}/logs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/EyeCareActivityLog"
+      },
+      "description": "Subcollection storing a user's eye break and relaxation activity logs."
+    }
+  }
+}
