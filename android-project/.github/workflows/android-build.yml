@@ -21,10 +21,12 @@ jobs:
         run: |
           if [ -f "settings.gradle.kts" ]; then
             echo "dir=." >> "$GITHUB_OUTPUT"
+          elif [ -f "android-project/settings.gradle.kts" ]; then
+            echo "dir=android-project" >> "$GITHUB_OUTPUT"
           elif [ -f "EyeCarePro-Android/settings.gradle.kts" ]; then
             echo "dir=EyeCarePro-Android" >> "$GITHUB_OUTPUT"
           else
-            echo "::error::Android project files (settings.gradle.kts and app/) were not found. Unzip EyeCarePro-Android.zip and upload all files from inside EyeCarePro-Android/ into this repository."
+            echo "::error::Android project files (settings.gradle.kts and app/) were not found in this repository."
             exit 1
           fi
 
@@ -34,8 +36,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+      - name: Set up Android SDK & Licenses
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER=$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          else
+            echo "Using preinstalled Android SDK at $SDK_ROOT"
+          fi
 
       - name: Set up Gradle & Cache
         uses: gradle/actions/setup-gradle@v6
@@ -50,7 +62,7 @@ jobs:
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" | base64 --decode > app/google-services.json
           else
-            echo "No GOOGLE_SERVICES_JSON secret configured; building without google-services.json."
+            echo "No GOOGLE_SERVICES_JSON secret configured; building with fallback FirebaseOptions."
           fi
 
       - name: Run Android Lint
