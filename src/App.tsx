@@ -1,268 +1,307 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import {
-  Activity,
-  Cloud,
-  Dumbbell,
-  LogIn,
-  LogOut,
-  Moon,
-  Shield,
-  Smartphone,
-  Sun,
-} from 'lucide-react';
+import { PauseModal } from './components/PauseModal';
+import { QuestionBankModal } from './components/QuestionBankModal';
+import { QuizHudScreen } from './components/QuizHudScreen';
+import { ResultsModal } from './components/ResultsModal';
+import { TitleScreen } from './components/TitleScreen';
 import { auth } from './firebase/config';
 import {
-  createCloudActivityLog,
-  deleteCloudActivityLog,
-  ensureAndSyncUserProfile,
-  loadLocalLogs,
-  loadLocalSettings,
-  loadLocalTheme,
-  saveLocalLogs,
-  saveLocalSettings,
-  saveLocalTheme,
+  DEFAULT_USER_STATS,
+  ensureCloudUserProfile,
+  fetchCloudSessions,
+  loadGuestSessions,
+  loadGuestStats,
+  recordCompletedQuizSession,
   signInWithGoogle,
-  signOutUser,
-  subscribeCloudLogs,
-  subscribeCloudProfile,
-  updateCloudProfile,
-} from './firebase/storageService';
+  signOutAccount,
+} from './firebase/quizStorageService';
 import {
-  createSeedLogs,
-  formatCountdown,
-  kelvinToOverlayStyle,
-  sanitizeSettings,
-  type ActivityLogEntry,
-  type EyeCareSettings,
-  type EyeExercise,
-} from './utils/eyecare';
-import { ComfortShieldView } from './components/ComfortShieldView';
-import { NightScheduleView } from './components/NightScheduleView';
-import { ExercisesView } from './components/ExercisesView';
-import { InsightsView } from './components/InsightsView';
-import { AndroidExportView } from './components/AndroidExportView';
-import { BreakOverlayModal } from './components/BreakOverlayModal';
+  QUIZ_MODES,
+  advanceSessionQuestion,
+  createQuizSession,
+  playFeedbackTone,
+  submitSessionAnswer,
+} from './quiz/gameEngine';
+import type {
+  Difficulty,
+  GamePhase,
+  QuizMode,
+  QuizSessionState,
+  QuizSessionSummary,
+  QuizUserStats,
+  SubjectFilter,
+} from './quiz/types';
 
-type NavTab = 'shield' | 'schedule' | 'exercises' | 'insights' | 'android';
+const THEME_STORAGE_KEY = 'pcm_quiz_theme_v1';
 
-const NAV_ITEMS: Array<{ id: NavTab; label: string; shortLabel: string }> = [
-  { id: 'shield', label: 'Comfort Shield', shortLabel: 'Shield' },
-  { id: 'schedule', label: 'Night Schedule', shortLabel: 'Schedule' },
-  { id: 'exercises', label: 'Exercises', shortLabel: 'Exercises' },
-  { id: 'insights', label: 'Insights', shortLabel: 'Insights' },
-  { id: 'android', label: 'Android APK', shortLabel: 'Android' },
-];
+function getInitialDarkMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(THEME_STORAGE_KEY) === 'dark';
+  } catch {
+    return false;
+  }
+}
+
+function shouldAutoStart(): boolean {
+  if (typeof window === 'undefined') return false;
+  return new URLSearchParams(window.location.search).get('autostart') === '1';
+}
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>('shield');
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => loadLocalTheme());
-  const [settings, setSettings] = useState<EyeCareSettings>(() => loadLocalSettings());
-  const [logs, setLogs] = useState<ActivityLogEntry[]>(() => {
-    const existing = loadLocalLogs();
-    if (existing) return existing;
-    const seeded = createSeedLogs();
-    saveLocalLogs(seeded);
-    return seeded;
-  });
+  const [darkMode, setDarkMode] = useState<boolean>(getInitialDarkMode);
+  const [muted, setMuted] = useState<boolean>(false);
+
+  const [subjectFilter, setSubjectFilter] = useState<SubjectFilter>('all');
+  const [difficultyFilter, setDifficultyFilter] = useState<'All' | Difficulty>('All');
+  const [mode, setMode] = useState<QuizMode>('sprint');
+
+  const [phase, setPhase] = useState<GamePhase>(() => (shouldAutoStart() ? 'playing' : 'title'));
+  const [bankOpen, setBankOpen] = useState<boolean>(false);
+
+  const [session, setSession] = useState<QuizSessionState | null>(() =>
+    shouldAutoStart()
+      ? createQuizSession({
+          subjectFilter: 'all',
+          difficultyFilter: 'All',
+          mode: 'sprint',
+        })
+      : null,
+  );
+
+  const [stats, setStats] = useState<QuizUserStats>(() => loadGuestStats() ?? DEFAULT_USER_STATS);
+  const [recentSessions, setRecentSessions] = useState<QuizSessionSummary[]>(() =>
+    loadGuestSessions(),
+  );
 
   const [user, setUser] = useState<User | null>(null);
-  const [cloudLoading, setCloudLoading] = useState<boolean>(false);
   const [authBusy, setAuthBusy] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [syncNotice, setSyncNotice] = useState<string>('Offline local storage');
+  const [savingCloud, setSavingCloud] = useState<boolean>(false);
 
-  // 20-20-20 timer state
-  const [timerSecondsLeft, setTimerSecondsLeft] = useState<number>(
-    settings.breakIntervalMinutes * 60
-  );
-  const [timerRunning, setTimerRunning] = useState<boolean>(false);
-  const [breakModalOpen, setBreakModalOpen] = useState<boolean>(false);
+  const sessionSavedRef = useRef<boolean>(false);
 
-  const settingsRef = useRef(settings);
-  settingsRef.current = settings;
-  const syncTimerRef = useRef<number | null>(null);
-
-  // Apply light/dark class on <html>
+  // Sync Tailwind .dark class on <html>
   useEffect(() => {
-    const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
+    document.documentElement.classList.toggle('dark', darkMode);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, darkMode ? 'dark' : 'light');
+    } catch {
+      // Ignore storage write errors
     }
-    saveLocalTheme(theme);
-  }, [theme]);
+  }, [darkMode]);
 
-  // Listen to Firebase Auth state & subscribe to Firestore user storage
+  // Expose machine-readable state on <body data-state="...">
   useEffect(() => {
-    let unsubProfile: (() => void) | null = null;
-    let unsubLogs: (() => void) | null = null;
+    const bodyState = phase === 'bank' ? 'title' : phase;
+    document.body.dataset.state = bodyState;
+  }, [phase]);
 
-    const unsubAuth = onAuthStateChanged(auth, async (nextUser) => {
-      if (unsubProfile) {
-        unsubProfile();
-        unsubProfile = null;
-      }
-      if (unsubLogs) {
-        unsubLogs();
-        unsubLogs = null;
-      }
-
+  // Listen to Firebase auth & sync user stats
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       setAuthError(null);
-
       if (!nextUser) {
-        setCloudLoading(false);
-        setSyncNotice('Offline local storage');
+        setStats(loadGuestStats());
+        setRecentSessions(loadGuestSessions());
         return;
       }
 
-      setCloudLoading(true);
-      setSyncNotice('Syncing with Firebase...');
       try {
-        const merged = await ensureAndSyncUserProfile(nextUser, settingsRef.current);
-        setSettings(merged);
-        saveLocalSettings(merged);
-
-        unsubProfile = subscribeCloudProfile(
-          nextUser.uid,
-          (partial) => {
-            const next = sanitizeSettings({ ...settingsRef.current, ...partial });
-            setSettings(next);
-            saveLocalSettings(next);
-          },
-          (err) => {
-            setAuthError(err.message);
-          }
-        );
-
-        unsubLogs = subscribeCloudLogs(
-          nextUser.uid,
-          (cloudLogs) => {
-            setLogs(cloudLogs);
-            saveLocalLogs(cloudLogs);
-            setCloudLoading(false);
-            setSyncNotice('Synced to Firebase');
-          },
-          (err) => {
-            setCloudLoading(false);
-            setAuthError(err.message);
-          }
-        );
+        const displayName = nextUser.displayName || nextUser.email?.split('@')[0] || 'Student';
+        const profile = await ensureCloudUserProfile(nextUser.uid, displayName);
+        setStats(profile);
+        const sessions = await fetchCloudSessions(nextUser.uid);
+        if (sessions.length > 0) {
+          setRecentSessions(sessions);
+        }
       } catch (err) {
-        setCloudLoading(false);
-        setAuthError(err instanceof Error ? err.message : 'Unable to sync Firebase profile.');
-        setSyncNotice('Sync paused (check connection)');
+        setAuthError(err instanceof Error ? err.message : 'Unable to load cloud profile.');
       }
     });
-
-    return () => {
-      unsubAuth();
-      if (unsubProfile) unsubProfile();
-      if (unsubLogs) unsubLogs();
-    };
+    return () => unsub();
   }, []);
 
-  // 20-20-20 Countdown interval
+  const finalizeRound = useCallback(
+    async (finalSession: QuizSessionState) => {
+      if (sessionSavedRef.current) return;
+      sessionSavedRef.current = true;
+      setPhase('gameover');
+      playFeedbackTone('finish', muted);
+
+      if (finalSession.answeredCount <= 0) return;
+      setSavingCloud(true);
+      try {
+        const { nextStats, sessionSummary } = await recordCompletedQuizSession({
+          uid: user?.uid ?? null,
+          displayName: user?.displayName || stats.displayName || 'Student',
+          currentStats: stats,
+          answeredCount: finalSession.answeredCount,
+          correctCount: finalSession.correctCount,
+          score: finalSession.score,
+          bestStreak: finalSession.bestStreak,
+          physicsCorrect: finalSession.physicsCorrect,
+          chemistryCorrect: finalSession.chemistryCorrect,
+          mathCorrect: finalSession.mathCorrect,
+          subject: finalSession.subjectFilter,
+          mode: finalSession.mode,
+          durationSeconds: finalSession.elapsedSeconds,
+        });
+        setStats(nextStats);
+        setRecentSessions((prev) => [sessionSummary, ...prev].slice(0, 20));
+      } catch (err) {
+        setAuthError(err instanceof Error ? err.message : 'Cloud sync skipped.');
+      } finally {
+        setSavingCloud(false);
+      }
+    },
+    [muted, stats, user],
+  );
+
+  // Elapsed timer during active gameplay
   useEffect(() => {
-    if (!timerRunning || breakModalOpen) return;
-    const id = window.setInterval(() => {
-      setTimerSecondsLeft((prev) => {
-        if (prev <= 1) {
-          setTimerRunning(false);
-          setBreakModalOpen(true);
-          return settingsRef.current.breakIntervalMinutes * 60;
+    if (phase !== 'playing' || !session) return;
+    const limitSeconds = QUIZ_MODES[session.mode].timeLimitSeconds;
+
+    const timer = window.setInterval(() => {
+      setSession((prev) => {
+        if (!prev) return prev;
+        const nextElapsed = prev.elapsedSeconds + 1;
+        const updated = { ...prev, elapsedSeconds: nextElapsed };
+        if (limitSeconds !== null && nextElapsed >= limitSeconds) {
+          window.setTimeout(() => {
+            void finalizeRound(updated);
+          }, 0);
         }
-        return prev - 1;
+        return updated;
       });
     }, 1000);
-    return () => window.clearInterval(id);
-  }, [timerRunning, breakModalOpen]);
 
-  const handleUpdateSettings = useCallback(
-    (patch: Partial<EyeCareSettings>) => {
-      setSettings((prev) => {
-        const next = sanitizeSettings({ ...prev, ...patch });
-        saveLocalSettings(next);
+    return () => window.clearInterval(timer);
+  }, [phase, session?.mode, finalizeRound]);
 
+  const startQuiz = useCallback(
+    (opts?: { startingQuestionId?: number; overrideSubject?: SubjectFilter }) => {
+      const nextSubject = opts?.overrideSubject ?? subjectFilter;
+      const nextSession = createQuizSession({
+        subjectFilter: nextSubject,
+        difficultyFilter,
+        mode,
+        startingQuestionId: opts?.startingQuestionId,
+      });
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      sessionSavedRef.current = false;
+      setBankOpen(false);
+      setSession(nextSession);
+      setPhase('playing');
+    },
+    [difficultyFilter, mode, subjectFilter],
+  );
+
+  const handleSelectOption = useCallback(
+    (optionIndex: number) => {
+      setSession((prev) => {
+        if (!prev || prev.selectedIndex !== null) return prev;
+        const { nextState, isCorrect } = submitSessionAnswer(prev, optionIndex);
+        playFeedbackTone(isCorrect ? 'correct' : 'wrong', muted);
+        return nextState;
+      });
+    },
+    [muted],
+  );
+
+  const handleNextQuestion = useCallback(() => {
+    if (!session) return;
+    const { nextState, completed } = advanceSessionQuestion(session);
+    if (completed) {
+      void finalizeRound(session);
+    } else {
+      setSession(nextState);
+    }
+  }, [finalizeRound, session]);
+
+  // Global keyboard shortcuts for fast quiz & game-shell flow
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (bankOpen) {
+        if (e.key === 'Escape') {
+          setBankOpen(false);
+        }
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target?.tagName === 'INPUT' || target?.tagName === 'SELECT' || target?.tagName === 'TEXTAREA';
+      if (isInput) return;
+
+      if (phase === 'title') {
         if (
-          patch.breakIntervalMinutes !== undefined &&
-          patch.breakIntervalMinutes !== prev.breakIntervalMinutes
+          (e.key === 'Enter' || e.key === ' ') &&
+          (target === document.body || target?.getAttribute('data-start') === 'true')
         ) {
-          setTimerSecondsLeft(next.breakIntervalMinutes * 60);
-          setTimerRunning(false);
+          e.preventDefault();
+          startQuiz();
         }
+        return;
+      }
 
-        if (user) {
-          if (syncTimerRef.current) {
-            window.clearTimeout(syncTimerRef.current);
+      if (phase === 'playing' && session) {
+        if (e.key === 'Escape' || e.key.toLowerCase() === 'p') {
+          e.preventDefault();
+          setPhase('paused');
+          return;
+        }
+        if (e.key.toLowerCase() === 'm') {
+          e.preventDefault();
+          setMuted((m) => !m);
+          return;
+        }
+        if (session.selectedIndex === null) {
+          const mapKey: Record<string, number> = {
+            '1': 0,
+            '2': 1,
+            '3': 2,
+            '4': 3,
+            a: 0,
+            b: 1,
+            c: 2,
+            d: 3,
+          };
+          const idx = mapKey[e.key.toLowerCase()];
+          if (idx !== undefined) {
+            e.preventDefault();
+            handleSelectOption(idx);
           }
-          setSyncNotice('Saving to Firebase...');
-          syncTimerRef.current = window.setTimeout(() => {
-            void updateCloudProfile(user, next)
-              .then(() => setSyncNotice('Synced to Firebase'))
-              .catch((err) => {
-                setAuthError(err instanceof Error ? err.message : 'Failed to sync settings.');
-              });
-          }, 350);
+        } else if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          handleNextQuestion();
         }
-        return next;
-      });
-    },
-    [user]
-  );
-
-  const appendActivityLog = useCallback(
-    (
-      type: ActivityLogEntry['type'],
-      title: string,
-      durationSeconds: number,
-      notes: string
-    ) => {
-      const id = `log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const entry: ActivityLogEntry = {
-        id,
-        userId: user?.uid ?? 'local-guest',
-        type,
-        title,
-        durationSeconds,
-        kelvinAtTime: settingsRef.current.colorTempKelvin,
-        notes,
-        createdAtMs: Date.now(),
-      };
-
-      setLogs((prev) => {
-        const next = [entry, ...prev];
-        saveLocalLogs(next);
-        return next;
-      });
-
-      if (user) {
-        void createCloudActivityLog(user, entry).catch((err) => {
-          setAuthError(err instanceof Error ? err.message : 'Failed to save log to Firebase.');
-        });
+        return;
       }
-    },
-    [user]
-  );
 
-  const handleDeleteLog = useCallback(
-    (logId: string) => {
-      setLogs((prev) => {
-        const next = prev.filter((item) => item.id !== logId);
-        saveLocalLogs(next);
-        return next;
-      });
-
-      if (user) {
-        void deleteCloudActivityLog(user.uid, logId).catch((err) => {
-          setAuthError(err instanceof Error ? err.message : 'Failed to delete cloud entry.');
-        });
+      if (phase === 'paused') {
+        if (e.key === 'Escape' || e.key.toLowerCase() === 'p') {
+          e.preventDefault();
+          setPhase('playing');
+        }
       }
-    },
-    [user]
-  );
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [bankOpen, handleNextQuestion, handleSelectOption, phase, session, startQuiz]);
+
+  const remainingSeconds = useMemo(() => {
+    if (!session) return null;
+    const limitSeconds = QUIZ_MODES[session.mode].timeLimitSeconds;
+    if (limitSeconds === null) return null;
+    return Math.max(0, limitSeconds - session.elapsedSeconds);
+  }, [session]);
 
   const handleSignIn = async () => {
     setAuthBusy(true);
@@ -270,9 +309,7 @@ export default function App() {
     try {
       await signInWithGoogle();
     } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'Google Sign-In was cancelled or blocked.'
-      );
+      setAuthError(err instanceof Error ? err.message : 'Google Sign-In was cancelled.');
     } finally {
       setAuthBusy(false);
     }
@@ -282,329 +319,87 @@ export default function App() {
     setAuthBusy(true);
     setAuthError(null);
     try {
-      await signOutUser();
+      await signOutAccount();
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Sign out failed.');
+      setAuthError(err instanceof Error ? err.message : 'Sign-out failed.');
     } finally {
       setAuthBusy(false);
     }
   };
 
-  const handleCompleteBreak = useCallback(() => {
-    setBreakModalOpen(false);
-    setTimerSecondsLeft(settingsRef.current.breakIntervalMinutes * 60);
-    appendActivityLog(
-      'break_completed',
-      '20-20-20 Distance Rest',
-      settingsRef.current.breakDurationSeconds,
-      `Focused 20 ft away at ${settingsRef.current.colorTempKelvin}K filter warmth.`
-    );
-  }, [appendActivityLog]);
-
-  const handleSkipBreak = useCallback(() => {
-    setBreakModalOpen(false);
-    setTimerSecondsLeft(settingsRef.current.breakIntervalMinutes * 60);
-    appendActivityLog(
-      'break_skipped',
-      '20-20-20 Distance Rest',
-      0,
-      'Break skipped from rest prompt.'
-    );
-  }, [appendActivityLog]);
-
-  const handleCompleteExercise = useCallback(
-    (exercise: EyeExercise) => {
-      appendActivityLog(
-        'exercise_completed',
-        exercise.title,
-        exercise.durationSeconds,
-        `Completed ${exercise.targetFocus.toLowerCase()} routine.`
-      );
-    },
-    [appendActivityLog]
-  );
-
-  const liveOverlay = kelvinToOverlayStyle(
-    settings.colorTempKelvin,
-    settings.dimnessPercent,
-    settings.filterEnabled && settings.applyToLiveViewport
-  );
-
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      {/* Live Viewport Optical Overlay */}
-      {settings.filterEnabled && settings.applyToLiveViewport && (
-        <>
-          <div
-            aria-hidden="true"
-            data-testid="live-viewport-tint"
-            className="pointer-events-none fixed inset-0 z-40 transition-colors duration-200"
-            style={{ backgroundColor: liveOverlay.tintColor }}
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none fixed inset-0 z-40 transition-colors duration-200"
-            style={{ backgroundColor: liveOverlay.dimColor }}
-          />
-        </>
+    <>
+      {phase === 'title' && (
+        <TitleScreen
+          subjectFilter={subjectFilter}
+          difficultyFilter={difficultyFilter}
+          mode={mode}
+          onSubjectChange={setSubjectFilter}
+          onDifficultyChange={setDifficultyFilter}
+          onModeChange={setMode}
+          onStartQuiz={() => startQuiz()}
+          onOpenBank={() => setBankOpen(true)}
+          stats={stats}
+          recentSessions={recentSessions}
+          userEmail={user?.email ?? null}
+          authBusy={authBusy}
+          authError={authError}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((d) => !d)}
+        />
       )}
 
-      {/* 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 h-14 md:h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
-          <a
-            href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              setActiveTab('shield');
-            }}
-            className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
-          >
-            EyeCare Pro
-          </a>
+      {(phase === 'playing' || phase === 'paused') && session && (
+        <QuizHudScreen
+          session={session}
+          remainingSeconds={remainingSeconds}
+          muted={muted}
+          onToggleMute={() => setMuted((m) => !m)}
+          onPause={() => setPhase('paused')}
+          onSelectOption={handleSelectOption}
+          onNextQuestion={handleNextQuestion}
+        />
+      )}
 
-          <nav aria-label="Primary Navigation" className="hidden md:flex items-center gap-6">
-            {NAV_ITEMS.map((item) => {
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  aria-current={active ? 'page' : undefined}
-                  className={`py-1.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'border-amber-600 text-slate-900 dark:text-slate-100'
-                      : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </nav>
+      {phase === 'paused' && session && (
+        <PauseModal
+          score={session.score}
+          answeredCount={session.answeredCount}
+          totalQuestions={session.questionIds.length}
+          elapsedSeconds={session.elapsedSeconds}
+          onResume={() => setPhase('playing')}
+          onRestart={() => startQuiz()}
+          onMainMenu={() => {
+            setSession(null);
+            setPhase('title');
+          }}
+        />
+      )}
 
-          <div className="shrink-0">
-            <button
-              type="button"
-              onClick={() => setBreakModalOpen(true)}
-              className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0"
-            >
-              Take 20s Break
-            </button>
-          </div>
-        </div>
-      </header>
+      {phase === 'gameover' && session && (
+        <ResultsModal
+          session={session}
+          bestScore={stats.bestScore}
+          savingCloud={savingCloud}
+          onPlayAgain={() => startQuiz()}
+          onMainMenu={() => {
+            setSession(null);
+            setPhase('title');
+          }}
+        />
+      )}
 
-      {/* Main Content Shell */}
-      <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 pb-24 md:pb-10">
-        <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-8 items-start">
-          {/* Left Utility Rail */}
-          <aside className="order-2 lg:order-1 space-y-5 lg:sticky lg:top-24">
-            {/* Firebase User Storage Card */}
-            <section
-              aria-label="User Cloud Storage"
-              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                  <Cloud className="w-4 h-4 text-amber-600" aria-hidden="true" />
-                  <span>User Storage</span>
-                </h2>
-              </div>
-
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {syncNotice}
-              </p>
-
-              {user ? (
-                <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <div>
-                    <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                      {user.displayName || settings.displayName}
-                    </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      {user.email}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={authBusy}
-                    onClick={handleSignOut}
-                    className="w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5"
-                  >
-                    <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Sign Out</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Works offline out of the box. Sign in with Google to back up your preferences and break history to Firebase.
-                  </p>
-                  <button
-                    type="button"
-                    disabled={authBusy}
-                    onClick={handleSignIn}
-                    className="w-full py-2.5 px-3 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 text-xs font-medium flex items-center justify-center gap-1.5"
-                  >
-                    <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{authBusy ? 'Signing in...' : 'Sign In with Google'}</span>
-                  </button>
-                </div>
-              )}
-
-              {authError && (
-                <p role="alert" className="text-xs text-red-600 dark:text-red-400 break-words">
-                  {authError}
-                </p>
-              )}
-            </section>
-
-            {/* Quick Status & Theme Switch */}
-            <section
-              aria-label="Comfort Summary and Theme"
-              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4"
-            >
-              <dl className="space-y-2.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <dt className="text-slate-500 dark:text-slate-400">Shield Status</dt>
-                  <dd className="font-medium text-slate-900 dark:text-slate-100">
-                    {settings.filterEnabled ? 'Active' : 'Off'}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between">
-                  <dt className="text-slate-500 dark:text-slate-400">Warmth / Dim</dt>
-                  <dd className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                    {settings.colorTempKelvin}K / {settings.dimnessPercent}%
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between">
-                  <dt className="text-slate-500 dark:text-slate-400">Next Break</dt>
-                  <dd className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                    {formatCountdown(timerSecondsLeft)}
-                  </dd>
-                </div>
-              </dl>
-
-              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Workspace Theme
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-                  aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5"
-                >
-                  {theme === 'light' ? (
-                    <>
-                      <Moon className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Dark</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sun className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Light</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </section>
-          </aside>
-
-          {/* Active Page Stage */}
-          <main className="order-1 lg:order-2 min-w-0">
-            {activeTab === 'shield' && (
-              <ComfortShieldView
-                settings={settings}
-                onUpdateSettings={handleUpdateSettings}
-                timerSecondsLeft={timerSecondsLeft}
-                timerRunning={timerRunning}
-                onToggleTimer={() => setTimerRunning((r) => !r)}
-                onResetTimer={() => {
-                  setTimerRunning(false);
-                  setTimerSecondsLeft(settings.breakIntervalMinutes * 60);
-                }}
-                onStartBreakNow={() => setBreakModalOpen(true)}
-              />
-            )}
-
-            {activeTab === 'schedule' && (
-              <NightScheduleView
-                settings={settings}
-                onUpdateSettings={handleUpdateSettings}
-              />
-            )}
-
-            {activeTab === 'exercises' && (
-              <ExercisesView onCompleteExercise={handleCompleteExercise} />
-            )}
-
-            {activeTab === 'insights' && (
-              <InsightsView
-                logs={logs}
-                loading={cloudLoading}
-                currentKelvin={settings.colorTempKelvin}
-                onAddCheckin={(title, notes) =>
-                  appendActivityLog('manual_checkin', title, 0, notes)
-                }
-                onDeleteLog={handleDeleteLog}
-              />
-            )}
-
-            {activeTab === 'android' && (
-              <AndroidExportView
-                settings={settings}
-                onUpdateSettings={handleUpdateSettings}
-              />
-            )}
-          </main>
-        </div>
-      </div>
-
-      {/* Mobile Bottom Tab Bar (Compact <= 15% aggregate sticky height) */}
-      <nav
-        aria-label="Mobile Navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5"
-      >
-        {NAV_ITEMS.map((item) => {
-          const active = activeTab === item.id;
-          const Icon =
-            item.id === 'shield'
-              ? Shield
-              : item.id === 'schedule'
-              ? Moon
-              : item.id === 'exercises'
-              ? Dumbbell
-              : item.id === 'insights'
-              ? Activity
-              : Smartphone;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveTab(item.id)}
-              aria-current={active ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium ${
-                active
-                  ? 'text-amber-600 dark:text-amber-400'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              <Icon className="w-4 h-4 mb-0.5" aria-hidden="true" />
-              <span>{item.shortLabel}</span>
-            </button>
-          );
-        })}
-      </nav>
-
-      <BreakOverlayModal
-        open={breakModalOpen}
-        durationSeconds={settings.breakDurationSeconds}
-        onComplete={handleCompleteBreak}
-        onSkip={handleSkipBreak}
-      />
-    </div>
+      {bankOpen && (
+        <QuestionBankModal
+          onClose={() => setBankOpen(false)}
+          onPracticeQuestion={(questionId, qSubject) => {
+            setSubjectFilter(qSubject);
+            startQuiz({ startingQuestionId: questionId, overrideSubject: qSubject });
+          }}
+        />
+      )}
+    </>
   );
 }

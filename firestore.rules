@@ -1,7 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Global Safety Net: default deny all reads and writes
+    // Global Safety Net: default deny
     match /{document=**} {
       allow read, write: if false;
     }
@@ -26,55 +26,37 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    function isValidTimeString(t) {
-      return t is string && t.size() == 5 && t.matches('^([01]\\d|2[0-3]):[0-5]\\d$');
+    function isValidSubject(subject) {
+      return subject is string && subject.size() <= 20 && subject in ['all', 'physics', 'chemistry', 'math'];
     }
 
-    function isValidPreset(preset) {
-      return preset is string && preset.size() <= 20 && preset in ['daylight', 'reading', 'night', 'sleep', 'custom'];
+    function isValidMode(mode) {
+      return mode is string && mode.size() <= 20 && mode in ['sprint', 'mock', 'endless', 'practice'];
     }
 
-    function isValidLogType(logType) {
-      return logType is string && logType.size() <= 32 && logType in ['break_completed', 'break_skipped', 'exercise_completed', 'manual_checkin'];
-    }
-
-    function isValidStringArray(arr, maxLen, maxItemLen) {
-      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[0].size() > 0 && arr[0].size() <= maxItemLen));
-    }
-
-    function isValidUserProfile(data, userId) {
+    function isValidQuizUserProfile(data, userId) {
       return data.keys().hasAll([
         'uid',
         'displayName',
-        'filterEnabled',
-        'colorTempKelvin',
-        'dimnessPercent',
-        'preset',
-        'breakIntervalMinutes',
-        'breakDurationSeconds',
-        'nightScheduleEnabled',
-        'nightStartTime',
-        'nightEndTime',
-        'fadeMinutes',
-        'activeDays',
-        'xiaomiChecklist',
+        'totalAnswered',
+        'totalCorrect',
+        'bestScore',
+        'bestStreak',
+        'physicsCorrect',
+        'chemistryCorrect',
+        'mathCorrect',
         'createdAt',
         'updatedAt'
       ]) && data.keys().hasOnly([
         'uid',
         'displayName',
-        'filterEnabled',
-        'colorTempKelvin',
-        'dimnessPercent',
-        'preset',
-        'breakIntervalMinutes',
-        'breakDurationSeconds',
-        'nightScheduleEnabled',
-        'nightStartTime',
-        'nightEndTime',
-        'fadeMinutes',
-        'activeDays',
-        'xiaomiChecklist',
+        'totalAnswered',
+        'totalCorrect',
+        'bestScore',
+        'bestStreak',
+        'physicsCorrect',
+        'chemistryCorrect',
+        'mathCorrect',
         'createdAt',
         'updatedAt'
       ])
@@ -82,117 +64,107 @@ service cloud.firestore {
       && data.uid == userId
       && data.uid == request.auth.uid
       && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
-      && data.filterEnabled is bool
-      && data.colorTempKelvin is number && data.colorTempKelvin >= 1800 && data.colorTempKelvin <= 6500
-      && data.dimnessPercent is number && data.dimnessPercent >= 0 && data.dimnessPercent <= 75
-      && isValidPreset(data.preset)
-      && data.breakIntervalMinutes is number && data.breakIntervalMinutes >= 5 && data.breakIntervalMinutes <= 120
-      && data.breakDurationSeconds is number && data.breakDurationSeconds >= 10 && data.breakDurationSeconds <= 120
-      && data.nightScheduleEnabled is bool
-      && isValidTimeString(data.nightStartTime)
-      && isValidTimeString(data.nightEndTime)
-      && data.fadeMinutes is number && data.fadeMinutes >= 0 && data.fadeMinutes <= 90
-      && isValidStringArray(data.activeDays, 7, 16)
-      && isValidStringArray(data.xiaomiChecklist, 10, 32)
+      && data.totalAnswered is number && data.totalAnswered >= 0 && data.totalAnswered <= 1000000
+      && data.totalCorrect is number && data.totalCorrect >= 0 && data.totalCorrect <= data.totalAnswered
+      && data.bestScore is number && data.bestScore >= 0 && data.bestScore <= 1000000
+      && data.bestStreak is number && data.bestStreak >= 0 && data.bestStreak <= 10000
+      && data.physicsCorrect is number && data.physicsCorrect >= 0 && data.physicsCorrect <= 500000
+      && data.chemistryCorrect is number && data.chemistryCorrect >= 0 && data.chemistryCorrect <= 500000
+      && data.mathCorrect is number && data.mathCorrect >= 0 && data.mathCorrect <= 500000
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
 
-    function isValidActivityLog(data, userId, logId) {
+    function isValidQuizSession(data, userId, sessionId) {
       return data.keys().hasAll([
         'id',
         'userId',
-        'type',
-        'title',
+        'subject',
+        'mode',
+        'totalQuestions',
+        'correctCount',
+        'score',
+        'bestStreak',
         'durationSeconds',
-        'kelvinAtTime',
-        'notes',
         'createdAt'
       ]) && data.keys().hasOnly([
         'id',
         'userId',
-        'type',
-        'title',
+        'subject',
+        'mode',
+        'totalQuestions',
+        'correctCount',
+        'score',
+        'bestStreak',
         'durationSeconds',
-        'kelvinAtTime',
-        'notes',
         'createdAt'
       ])
       && isValidId(data.id)
-      && data.id == logId
+      && data.id == sessionId
       && isValidId(data.userId)
       && data.userId == userId
       && data.userId == request.auth.uid
-      && isValidLogType(data.type)
-      && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
-      && data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 7200
-      && data.kelvinAtTime is number && data.kelvinAtTime >= 1800 && data.kelvinAtTime <= 6500
-      && data.notes is string && data.notes.size() <= 280
+      && isValidSubject(data.subject)
+      && isValidMode(data.mode)
+      && data.totalQuestions is number && data.totalQuestions >= 1 && data.totalQuestions <= 500
+      && data.correctCount is number && data.correctCount >= 0 && data.correctCount <= data.totalQuestions
+      && data.score is number && data.score >= 0 && data.score <= 500000
+      && data.bestStreak is number && data.bestStreak >= 0 && data.bestStreak <= 500
+      && data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 14400
       && data.createdAt is timestamp;
     }
 
-    match /users/{userId} {
+    match /quiz_users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
       allow list: if false;
       allow create: if isValidId(userId)
         && isOwner(userId)
-        && isValidUserProfile(incoming(), userId)
+        && isValidQuizUserProfile(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId)
         && isOwner(userId)
-        && isValidUserProfile(incoming(), userId)
+        && isValidQuizUserProfile(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Update Comfort Filter Controls
-          incoming().diff(existing()).affectedKeys().hasOnly(['filterEnabled', 'colorTempKelvin', 'dimnessPercent', 'preset', 'updatedAt']) ||
-          // Action 2: Update 20-20-20 Break Timer Configuration
-          incoming().diff(existing()).affectedKeys().hasOnly(['breakIntervalMinutes', 'breakDurationSeconds', 'updatedAt']) ||
-          // Action 3: Update Night Comfort Schedule
-          incoming().diff(existing()).affectedKeys().hasOnly(['nightScheduleEnabled', 'nightStartTime', 'nightEndTime', 'fadeMinutes', 'activeDays', 'updatedAt']) ||
-          // Action 4: Update Xiaomi/Redmi Checklist & Profile Display Name
-          incoming().diff(existing()).affectedKeys().hasOnly(['xiaomiChecklist', 'displayName', 'updatedAt']) ||
-          // Action 5: Full Local-to-Cloud Preferences Sync
+          // Action 1: Update display name
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) ||
+          // Action 2: Record completed quiz round counters
           incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName',
-            'filterEnabled',
-            'colorTempKelvin',
-            'dimnessPercent',
-            'preset',
-            'breakIntervalMinutes',
-            'breakDurationSeconds',
-            'nightScheduleEnabled',
-            'nightStartTime',
-            'nightEndTime',
-            'fadeMinutes',
-            'activeDays',
-            'xiaomiChecklist',
+            'totalAnswered',
+            'totalCorrect',
+            'bestScore',
+            'bestStreak',
+            'physicsCorrect',
+            'chemistryCorrect',
+            'mathCorrect',
             'updatedAt'
           ])
         );
       allow delete: if isValidId(userId) && isOwner(userId);
 
-      match /logs/{logId} {
+      match /sessions/{sessionId} {
         allow get: if isValidId(userId)
-          && isValidId(logId)
+          && isValidId(sessionId)
           && isOwner(userId)
-          && exists(/databases/$(database)/documents/users/$(userId));
+          && exists(/databases/$(database)/documents/quiz_users/$(userId));
         allow list: if isValidId(userId)
           && isOwner(userId)
           && resource.data.userId == request.auth.uid;
         allow create: if isValidId(userId)
-          && isValidId(logId)
+          && isValidId(sessionId)
           && isOwner(userId)
-          && isValidActivityLog(incoming(), userId, logId)
+          && isValidQuizSession(incoming(), userId, sessionId)
           && incoming().createdAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId));
+          && exists(/databases/$(database)/documents/quiz_users/$(userId));
         allow update: if false;
         allow delete: if isValidId(userId)
-          && isValidId(logId)
+          && isValidId(sessionId)
           && isOwner(userId)
-          && exists(/databases/$(database)/documents/users/$(userId));
+          && exists(/databases/$(database)/documents/quiz_users/$(userId));
       }
     }
   }

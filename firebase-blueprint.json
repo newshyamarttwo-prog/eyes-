@@ -1,8 +1,8 @@
 {
   "entities": {
-    "UserEyeCareProfile": {
-      "title": "UserEyeCareProfile",
-      "description": "Stores a user's EyeCare Pro screen comfort filter settings, 20-20-20 timer configuration, night schedule, and Xiaomi/Redmi device readiness checklist.",
+    "QuizUserProfile": {
+      "title": "QuizUserProfile",
+      "description": "Stores a student's Class 12 PCM Quiz profile, cumulative accuracy counters, best streak, and subject mastery scores.",
       "type": "object",
       "properties": {
         "uid": {
@@ -14,47 +14,26 @@
           "type": "string",
           "maxLength": 80
         },
-        "filterEnabled": {
-          "type": "boolean"
-        },
-        "colorTempKelvin": {
+        "totalAnswered": {
           "type": "number"
         },
-        "dimnessPercent": {
+        "totalCorrect": {
           "type": "number"
         },
-        "preset": {
-          "type": "string",
-          "maxLength": 20,
-          "enum": ["daylight", "reading", "night", "sleep", "custom"]
-        },
-        "breakIntervalMinutes": {
+        "bestScore": {
           "type": "number"
         },
-        "breakDurationSeconds": {
+        "bestStreak": {
           "type": "number"
         },
-        "nightScheduleEnabled": {
-          "type": "boolean"
-        },
-        "nightStartTime": {
-          "type": "string",
-          "maxLength": 5,
-          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
-        },
-        "nightEndTime": {
-          "type": "string",
-          "maxLength": 5,
-          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
-        },
-        "fadeMinutes": {
+        "physicsCorrect": {
           "type": "number"
         },
-        "activeDays": {
-          "type": "array"
+        "chemistryCorrect": {
+          "type": "number"
         },
-        "xiaomiChecklist": {
-          "type": "array"
+        "mathCorrect": {
+          "type": "number"
         },
         "createdAt": {
           "type": "string",
@@ -68,25 +47,20 @@
       "required": [
         "uid",
         "displayName",
-        "filterEnabled",
-        "colorTempKelvin",
-        "dimnessPercent",
-        "preset",
-        "breakIntervalMinutes",
-        "breakDurationSeconds",
-        "nightScheduleEnabled",
-        "nightStartTime",
-        "nightEndTime",
-        "fadeMinutes",
-        "activeDays",
-        "xiaomiChecklist",
+        "totalAnswered",
+        "totalCorrect",
+        "bestScore",
+        "bestStreak",
+        "physicsCorrect",
+        "chemistryCorrect",
+        "mathCorrect",
         "createdAt",
         "updatedAt"
       ]
     },
-    "EyeCareActivityLog": {
-      "title": "EyeCareActivityLog",
-      "description": "Privacy-friendly log of completed 20-20-20 breaks, skipped breaks, guided eye exercises, and user comfort check-ins.",
+    "QuizSessionRecord": {
+      "title": "QuizSessionRecord",
+      "description": "Immutable record of a completed Class 12 Physics, Chemistry, or Math quiz round.",
       "type": "object",
       "properties": {
         "id": {
@@ -99,24 +73,30 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "type": {
+        "subject": {
           "type": "string",
-          "maxLength": 32,
-          "enum": ["break_completed", "break_skipped", "exercise_completed", "manual_checkin"]
+          "maxLength": 20,
+          "enum": ["all", "physics", "chemistry", "math"]
         },
-        "title": {
+        "mode": {
           "type": "string",
-          "maxLength": 100
+          "maxLength": 20,
+          "enum": ["sprint", "mock", "endless", "practice"]
+        },
+        "totalQuestions": {
+          "type": "number"
+        },
+        "correctCount": {
+          "type": "number"
+        },
+        "score": {
+          "type": "number"
+        },
+        "bestStreak": {
+          "type": "number"
         },
         "durationSeconds": {
           "type": "number"
-        },
-        "kelvinAtTime": {
-          "type": "number"
-        },
-        "notes": {
-          "type": "string",
-          "maxLength": 280
         },
         "createdAt": {
           "type": "string",
@@ -126,27 +106,29 @@
       "required": [
         "id",
         "userId",
-        "type",
-        "title",
+        "subject",
+        "mode",
+        "totalQuestions",
+        "correctCount",
+        "score",
+        "bestStreak",
         "durationSeconds",
-        "kelvinAtTime",
-        "notes",
         "createdAt"
       ]
     }
   },
   "firestore": {
-    "/users/{userId}": {
+    "/quiz_users/{userId}": {
       "schema": {
-        "$ref": "#/entities/UserEyeCareProfile"
+        "$ref": "#/entities/QuizUserProfile"
       },
-      "description": "Private user storage document for EyeCare Pro preferences, schedules, and Xiaomi/Redmi permission readiness."
+      "description": "Private student quiz statistics and mastery progress document."
     },
-    "/users/{userId}/logs/{logId}": {
+    "/quiz_users/{userId}/sessions/{sessionId}": {
       "schema": {
-        "$ref": "#/entities/EyeCareActivityLog"
+        "$ref": "#/entities/QuizSessionRecord"
       },
-      "description": "Subcollection storing a user's eye break and relaxation activity logs."
+      "description": "Subcollection storing completed Class 12 PCM quiz session history."
     }
   }
 }
